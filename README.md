@@ -13,6 +13,7 @@ endpoints.
 | [fractal.md](./fractal.md) | Host a static site / web app on SierpinskiChain: deploy with the CLI, routes, custom domains, fees, limits |
 | [smart-contracts.md](./smart-contracts.md) | Write a WASM contract, deploy it, call it, and sign calls from a wallet |
 | [triwallet.md](./triwallet.md) | Add **Sign in with TriWallet** to your dApp and sign transactions / contract calls with the user's wallet |
+| [delegated-sessions.md](./delegated-sessions.md) | Sign once, then write: grant a delegate key to call one contract method for an hour — no popup per call |
 | [addresses.md](./addresses.md) | `.sp` addresses (v3), hybrid post-quantum keys, and the caller-auth envelope |
 
 ## Quick start (5 minutes)
@@ -27,7 +28,7 @@ cd my-site && npm run build                     # → dist/
 
 # 3. Publish it
 npx @sierpinskichain/fractal deploy dist --name myapp --no-build
-# → https://myapp.spcapp.net  (costs 5 SPC for the first month)
+# → https://myapp.spcapp.net  (costs 0.20 SPC to post; hosting 5 SPC/month, first month included)
 ```
 
 ```ts

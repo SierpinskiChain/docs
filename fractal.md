@@ -37,10 +37,19 @@ fractal wallet balance
 fractal wallet send <to.sp> <amount>        # amount in whole SPC
 ```
 
-The wallet pays the site fee in native **SPC**: **5 SPC per month per site**
-(5 SPC = $5 at 1 SPC = $1), prepay up to 12 months with `--periods N`. Custom
-domains cost another 5 SPC/month. A deploy fails with
-`sitePublish: insufficient balance for site fee` if the wallet is short.
+The wallet pays fees in native **SPC**:
+
+| Action | Fee |
+|---|---|
+| Post a site (`fractal deploy`) | **0.20 SPC** flat — every deploy, new or redeploy |
+| Hosting, per site | **5 SPC / month** — the first month is included in the post fee; extend with `fractal site renew --periods N` (12× for annual) |
+| Attach a custom domain (`fractal domain add`) | **0.20 SPC** flat |
+| Custom-domain hosting | **5 SPC / month** (first month included in the attach fee) |
+
+Redeploying the same name costs only the flat 0.20 SPC post fee and leaves the
+paid period running — iteration is cheap; time is what you buy with `renew`.
+A deploy fails with `sitePublish: insufficient balance for site fee` if the
+wallet is short.
 
 ## 2. First deploy
 
@@ -67,10 +76,12 @@ What happens:
 https://myapp.spcapp.net
 ```
 
-The first deploy of a *name* costs 5 SPC (month 1). Redeploying the same name
-replaces the manifest and keeps the paid period running; the old blobs stay
-addressable, so rolling back is just deploying an older manifest again (or
-re-publishing the previous build).
+The first deploy of a *name* costs **0.20 SPC** (flat post fee, which
+includes the first month of hosting). Redeploying the same name replaces the
+manifest and costs the flat post fee only — it keeps the paid period running;
+extend with `fractal site renew`. The old blobs stay addressable, so rolling
+back is just deploying an older manifest again (or re-publishing the previous
+build).
 
 ### Framework examples
 
@@ -180,8 +191,9 @@ fractal domain verify app.example.com
 The node resolves the `_fractal.<domain>` TXT record and queues
 `siteDomainVerify`; the domain becomes **active** in the next block and the
 edge starts serving it over HTTPS (on-demand certificate). Until then the
-domain returns the edge's "not found" page. Domains are paid per month like a
-site (`--periods N`), and can be removed with `fractal domain rm <domain>`.
+domain returns the edge's "not found" page. Attaching a domain costs a flat
+**0.20 SPC**; hosting is paid per month like a site (first month included,
+extend with `--periods N`), and it can be removed with `fractal domain rm <domain>`.
 
 ## 6. Site RPC methods (for tools and SDKs)
 
@@ -189,13 +201,13 @@ site (`--periods N`), and can be removed with `fractal domain rm <domain>`.
 
 | Method | Params | Purpose |
 |---|---|---|
-| `sitePublish` | `{ name, manifest_hash, entry?, periods?, address }` | publish/replace a site's manifest and pay for `periods` months (routes live in the manifest) |
+| `sitePublish` | `{ name, manifest_hash, entry?, periods?, address }` | publish/replace a site's manifest — 0.20 SPC flat, plus 5 SPC per extra month on a new name (routes live in the manifest) |
 | `siteRenew` | `{ site_id \| name, periods, address }` | extend the paid period |
 | `siteRetire` | `{ site_id, address }` | park/retire the site |
 | `siteAdminRetire` | `{ site_id \| name }` | **sites authority only**: retire a site owned by someone else and release its name (record + domains removed) so another account can publish it |
-| `siteGet` | `{ name }` \| `{ site_id }` \| `{ address }` | the site record (owner, manifest hash, entry, expiry, status, derived v3 address) |
+| `siteGet` | `{ name }` \| `{ site_id }` \| `{ address }` | the site record (owner, manifest hash, entry, expiry, status, derived v3 address). `site_id` and `owner` are **JSON strings** (u64s exceed 2^53) |
 | `siteList` | `{ address?, offset?, limit? }` | sites owned by an address |
-| `siteDomainAdd` | `{ site_id \| name, domain, challenge?, periods?, address }` | attach a domain (returns the TXT challenge `fractal-verify=<hex>` under `_fractal.<domain>`) |
+| `siteDomainAdd` | `{ site_id \| name, domain, challenge?, periods?, address }` | attach a domain — 0.20 SPC flat, plus 5 SPC per extra month; returns the TXT challenge `fractal-verify=<hex>` under `_fractal.<domain>` |
 | `siteDomainVerify` | `{ domain, address }` | check the `_fractal.<domain>` TXT record and activate the domain |
 | `siteDomainDel` | `{ domain, address }` | detach a domain |
 | `sitePrepare` | the write's params | build the exact op bytes + preimage to sign with a wallet (browser-signed site writes) |
@@ -254,7 +266,7 @@ allow-listed) and `/api/gw` fronts the blob gateway. For a local node, point
 
 | Symptom | Fix |
 |---|---|
-| `insufficient balance for site fee` | Top up the wallet (`fractal wallet balance`); publishing costs 5 SPC / month. |
+| `insufficient balance for site fee` | Top up the wallet (`fractal wallet balance`); a deploy costs 0.20 SPC, and 5 SPC per extra month of hosting. |
 | Site returns the edge's "not found" page right after deploying | The node applies the transaction in the next block and the edge caches the site record for a few seconds — wait ~10 s and reload. |
 | A `404` after deploy | The path has an extension and no file matches; use `cleanUrls` or a `rewrites` entry. |
 | A nested route 404s on refresh | Client-rendered app: unknown non-extension paths fall back to `index.html`; make sure your router uses History API routes and the app uses root-absolute asset paths (`/assets/...`). |

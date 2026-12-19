@@ -1,0 +1,274 @@
+# Delegated contract-write sessions
+
+A delegated session lets an app call **one contract method** as the user
+**without a wallet popup per call**: the user signs a short-lived grant once,
+and the app signs each call with a delegate key until expiry.
+
+Use it for "chat" or "post" style apps: the owner signs once, then the app
+writes a stream of small calls. The delegate is a **messaging credential, not a
+second account** — it can never move SPC, submit a state op, or touch any other
+contract or method.
+
+> Normative spec (wire layouts, preimages, verification rules):
+> [`docs/delegated-contract-write-session.md`](../delegated-contract-write-session.md).
+> This guide is the developer-facing walkthrough.
+
+## What the delegate can and cannot do
+
+| Delegate key can | Delegate key cannot |
+|---|---|
+| `callContract` on the **one** contract + method named in the grant | call any other contract or method |
+| call it as the owner (`caller` = owner `.sp`, so the contract sees the owner) | call after `expiry_ms` or after revocation |
+| call repeatedly until `max_uses` (if set) or expiry | send SPC / token transfers |
+| | submit banking, private-state, accounting, KYC, treasury, multisig, custody, payment, pool, price, site ops |
+
+A grant is bounded to one hour (`expiry_ms ≤ block time + 1 h`, enforced at
+apply time) and can be revoked at any time by the owner.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    participant Owner as Owner wallet
+    participant Node as Node
+    participant App as Your app
+
+    Owner->>Node: callerDelegateGrant (owner-signed op)
+    Node-->>App: grant committed for (owner, delegate key, contract, method, expiry)
+    loop each write until expiry
+        App->>Node: callContract { caller: owner, delegate_pubkey, delegate_signature }
+        Node->>Node: verify live grant + delegate signature
+    end
+```
+
+1. **Grant** — the owner signs an op (`callerDelegateGrant`) that authorizes a
+   delegate public key to call `contract_address.method` until `expiry_ms`.
+2. **Delegate calls** — the app signs the chain-bound delegate preimage with the
+   delegate key and submits `callContract` with `delegate_pubkey` /
+   `delegate_signature` instead of `caller_pubkey` / `caller_signature`.
+3. **Verify** — the node checks the committed grant (scope, expiry, use cap)
+   and the signature, then runs the contract exactly as an owner call. The
+   contract's `host_getCaller` still returns the owner's `.sp` address.
+
+## 1. Prepare the grant preimage (owner-facing)
+
+`callerDelegatePrepare` is public and state-free: it returns the op hash and
+the `spc-state-op-v1` preimage the **owner** signs.
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "callerDelegatePrepare",
+  "params": {
+    "address": "<owner .sp>",
+    "delegate_pubkey": "<hex of the 32-byte delegate Ed25519 public key>",
+    "contract_address": "<contract .sp>",
+    "method": "sendOne",
+    "expiry_ms": 1797649499000,
+    "max_uses": 0,
+    "nonce": 1797645899000
+  }
+}
+```
+
+Response:
+
+```json
+{ "op_type": 85, "op_hash": "<hex>", "principal": 12345,
+  "preimage": "spc-state-op-v1|2|85|<op_hash>|<principal>|<nonce>" }
+```
+
+The owner wallet signs `preimage` (Ed25519 or the v3 hybrid envelope) — this is
+the same state-op proof used by `appPrepare`/`sitePrepare`.
+
+## 2. Submit the grant
+
+```json
+{ "jsonrpc": "2.0", "id": 2, "method": "callerDelegateGrant",
+  "params": {
+    "address": "<owner .sp>",
+    "delegate_pubkey": "<hex>", "delegate_alg": 1,
+    "contract_address": "<contract .sp>", "method": "sendOne",
+    "expiry_ms": 1797649499000, "max_uses": 0, "nonce": 1797645899000,
+    "proof": { "pubkey": "<owner pubkey hex>", "signature": "<owner sig hex>",
+               "nonce": 1797645899000, "alg": 1, "sig_version": 2 }
+  }
+}
+```
+
+- `proof` is the owner's signature over the `callerDelegatePrepare` preimage.
+  `alg` / `sig_version` follow the usual envelope rules (Ed25519 = 1 / 2;
+  v3 hybrid = 4 / 3).
+- `expiry_ms` must be in the future and at most **one hour** from the grant
+  block's timestamp; a longer grant is rejected at apply time.
+- `max_uses` is `0` for unbounded, or a cap on the number of delegated calls.
+- Response: `{ "status": "ok", "owner": "<owner .sp>", "height": <n> }`.
+
+The grant is an owner-signed state op, so the usual signed-caller rules apply
+(`caller_delegate_grant = 85`).
+
+## 3. Make a delegated call
+
+Sign the delegate preimage with the delegate key:
+
+```
+spc-contract-call-delegate-v1|<chain_id>|<owner_sp>|<contract_sp>|<method>|<args>|<ts_ms>|<nonce>
+```
+
+Then submit `callContract` exactly as a normal call, except the proof fields
+are the delegate's:
+
+```json
+{ "jsonrpc": "2.0", "id": 3, "method": "callContract",
+  "params": {
+    "contract_address": "<contract .sp>",
+    "method": "sendOne",
+    "args": "conv1|7|hello",
+    "caller": "<owner .sp>",
+    "delegate_pubkey": "<hex>", "delegate_signature": "<hex>",
+    "delegate_alg": 1, "delegate_sig_version": 2,
+    "caller_ts_ms": 1797645899123, "caller_nonce": 11
+  }
+}
+```
+
+- `caller` is still the **owner's** `.sp` address; the contract sees the owner.
+  The delegate key is what signs (`delegate_*` fields), and it must match a
+  live grant for this contract and method.
+- `caller_ts_ms` must be within ±5 minutes of the node clock.
+- `caller_nonce` is the delegate's own counter and must strictly increase per
+  delegate key (it is tracked separately from the owner's nonces).
+- `caller` and `contract_address` + `method` must match the grant's scope, or
+  the call is refused (`Caller principal/signature mismatch`).
+- The response is the same as an owner call
+  (`{ accepted, contract_address, method, tx_hash, result }`).
+
+## 4. Using the SDK
+
+The SDK ships the wire helpers (`@sierpinskichain/sdk` 1.14.0+):
+
+```ts
+import { ed25519 } from "@noble/curves/ed25519";
+import { toHex } from "@sierpinskichain/sdk";
+import {
+  contractDelegateCallMessage,
+  delegatePubkeyHash,
+  deriveGrantId,
+  encodeDelegateGrantOp,
+  encodeDelegateRevokeOp,
+} from "@sierpinskichain/sdk";
+```
+
+- `contractDelegateCallMessage(chainId, owner, contract, method, args, tsMs, nonce)`
+  → the exact UTF-8 bytes the delegate signs.
+- `encodeDelegateGrantOp({ owner, delegatePubkey, contract, method, expiryMs, maxUses, grantNonce, delegateAlg? })`
+  → the `caller_delegate_grant` op bytes (what `callerDelegatePrepare` hashes).
+- `encodeDelegateRevokeOp(owner, grantId, pkHash?)` → the revoke op bytes.
+- `deriveGrantId(owner, delegatePubkey, contract, method)` → the grant id you
+  pass to `callerDelegateRevoke` (or to revoke by key).
+- `delegatePubkeyHash(pk)` → `BLAKE3-256(pk)`.
+
+> The Dart SDK (`sierpinskichain_sdk` 1.15.0+) provides the same helpers in
+> `lib/src/delegates.dart`.
+
+### Example: owner grants once, app signs silently
+
+```ts
+import { SierpinskiClient, toHex } from "@sierpinskichain/sdk";
+import { ed25519 } from "@noble/curves/ed25519";
+import { contractDelegateCallMessage, delegatePubkeyHash } from "@sierpinskichain/sdk";
+
+const client = new SierpinskiClient({ nodeUrl: "https://fractal.sierpinskichain.com/api/rpc" });
+const chainId = (await client.getNodeInfo()).chain_id;   // 2 on testnet
+
+// App-side delegate key (browser storage for the session; Ed25519).
+const delegatePriv = ed25519.utils.randomPrivateKey();
+const delegatePub = ed25519.getPublicKey(delegatePriv);
+const pkHash = delegatePubkeyHash(delegatePub);
+
+// Owner (wallet) signs the grant preimage from `callerDelegatePrepare`, then:
+await client.rpc("callerDelegateGrant", {
+  address: owner,                       // owner .sp
+  delegate_pubkey: toHex(delegatePub),
+  delegate_alg: 1,
+  contract_address: contract,
+  method: "sendOne",
+  expiry_ms: Date.now() + 60 * 60 * 1000,
+  max_uses: 0,
+  nonce: Date.now() * 1000,
+  proof: ownerSig,                      // from owner wallet over prepare preimage
+});
+
+// Each message — no popup:
+const ts = Date.now();
+const nonce = nextDelegateNonce();      // strictly increasing per delegate
+const msg = contractDelegateCallMessage(chainId, owner, contract, "sendOne", args, ts, nonce);
+const sig = ed25519.sign(msg, delegatePriv);
+await client.rpc("callContract", {
+  contract_address: contract,
+  method: "sendOne",
+  args,
+  caller: owner,
+  delegate_pubkey: toHex(delegatePub),
+  delegate_signature: toHex(sig),
+  delegate_alg: 1,
+  delegate_sig_version: 2,
+  caller_ts_ms: ts,
+  caller_nonce: nonce,
+});
+```
+
+### Revoke early
+
+```json
+{ "jsonrpc": "2.0", "id": 4, "method": "callerDelegateRevoke",
+  "params": {
+    "address": "<owner .sp>",
+    "grant_id": "1234567890",
+    "nonce": 1797645899001,
+    "proof": { "pubkey": "<owner pubkey hex>", "signature": "<owner sig hex>",
+               "nonce": 1797645899001, "alg": 1, "sig_version": 2 }
+  }
+}
+```
+
+Revocation is owner-signed (`caller_delegate_revoke = 86`); the grant is
+inactive from the block that applies it.
+
+## 5. Handling expiry and rejection
+
+- `Caller principal/signature mismatch` → no live grant for this delegate key,
+  owner, contract, and method (expired, revoked, used up, or wrong scope).
+  Fall back to the owner-signed call (one popup) and/or re-grant.
+- `Caller nonce already used (replay)` → the delegate nonce must strictly
+  increase per delegate key.
+- `Caller timestamp out of range` → `caller_ts_ms` is more than 5 minutes from
+  the node clock.
+
+Expiry is checked against the **block timestamp** on-chain, so a grant can be
+used until the block that includes it passes `expiry_ms`. Set the app's own
+timer a little earlier (e.g. 30 s) to re-grant in time.
+
+## 6. Limits and safety notes
+
+- **One scope per grant**: `(owner, delegate key, contract, method)`. The same
+  delegate key may hold several grants with different scopes.
+- **One hour max**, enforced at apply time (a longer grant is rejected, never
+  clamped).
+- **No value authority**: `.delegate` proofs are refused on block transactions
+  (transfers and state ops), and `callContract` is the only path that accepts
+  a delegate envelope.
+- **Delegate key handling**: the delegate private key is a bearer credential
+  for its scope and lifetime. Keep it in memory / short-lived storage; scope,
+  expiry and revocation are the blast-radius limit. Optionally keep the key in
+  the wallet and sign through a channel instead of exporting it.
+- **Activation**: the node must have `--delegates-height` scheduled (the
+  delegate root folds into the v12 block root once active). A chain that has not
+  activated the module ignores grant ops.
+
+## 7. See also
+
+- [smart-contracts.md](./smart-contracts.md) — contracts and the `callContract`
+  preimage the delegate version extends.
+- [triwallet.md](./triwallet.md) — wallet signing and the caller-auth envelope.
+- [addresses.md](./addresses.md) — `.sp` addresses and `address.toU64`.
+- [Delegated Contract-Write Session (spec)](../delegated-contract-write-session.md)
+  — normative op layouts, preimages, the v12 root fold and the open questions.
