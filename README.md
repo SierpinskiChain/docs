@@ -36,7 +36,7 @@ npx @sierpinskichain/fractal deploy dist --name myapp --no-build
 import { SierpinskiClient, HdWallet } from "@sierpinskichain/sdk";
 
 const client = new SierpinskiClient({ nodeUrl: "https://rpc1.testnet.sierpinskichain.com" });
-const info = await client.getNodeInfo();          // { chain_id: 2, … }
+const info = await client.getNodeInfo();          // { chain_id: 2, chain_time_ms: …, block_time_ms: 1500, … }
 ```
 
 ## Public endpoints (testnet)

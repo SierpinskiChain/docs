@@ -108,6 +108,13 @@ truncated/extended signature (`pk.len != alg.pkLen()` or
 of range`. A nonce not strictly greater than the last seen for the address →
 `Caller nonce already used (replay)`.
 
+**Chain time vs wall clock.** `caller_ts_ms` is compared to the node's *wall
+clock* (`Date.now()`). Deadlines written into ops — e.g. a delegate grant's
+`expiry_ms` — are compared to the node's *chain clock* (block timestamp =
+`height × block_time_ms`). `getNodeInfo` reports it as `chain_time_ms` (plus
+`block_time_ms`); see
+[delegated-sessions.md §7](./delegated-sessions.md#7-chain-time-not-wall-clock).
+
 ## Typical errors
 
 | Error | Meaning |
@@ -115,7 +122,8 @@ of range`. A nonce not strictly greater than the last seen for the address →
 | `Invalid caller signature` | signature/preimage mismatch (wrong chain id, method, args, ts or nonce), wrong `alg`/`sig_version`, or the key algorithm is not allowed by `min_sig_version` (testnet requires v3/hybrid: `sig_version >= 3`) |
 | `Caller does not match provided public key` | `caller` is not the v3 commitment of `caller_pubkey` with `caller_alg` |
 | `Caller signature replay detected` | the nonce was already used for this address |
-| `Caller signature timestamp out of range` | `caller_ts_ms` is more than 5 minutes from the node clock |
+| `Caller signature timestamp out of range` | `caller_ts_ms` is more than 5 minutes from the node clock (wall clock) |
+| `Caller does not match provided public key` (on a delegated call) | `CallerPrincipalMismatch`: no live grant for this delegate key / owner / contract / method (`delegated-sessions.md` §5) |
 | `Missing caller signature` / `Missing caller_pubkey/signature/ts/nonce` | a required field is absent |
 | `Missing caller principal` | `caller_principal` not sent (or the SDK compacted it away) |
 | `Permission denied` | the principal lacks the method's role (e.g. a legacy v1/v2 `deployContract`) — a signed **v3** address may deploy contracts with no role |
