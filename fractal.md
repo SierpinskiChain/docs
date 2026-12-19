@@ -192,6 +192,7 @@ site (`--periods N`), and can be removed with `fractal domain rm <domain>`.
 | `sitePublish` | `{ name, manifest_hash, entry?, periods?, address }` | publish/replace a site's manifest and pay for `periods` months (routes live in the manifest) |
 | `siteRenew` | `{ site_id \| name, periods, address }` | extend the paid period |
 | `siteRetire` | `{ site_id, address }` | park/retire the site |
+| `siteAdminRetire` | `{ site_id \| name }` | **sites authority only**: retire a site owned by someone else and release its name (record + domains removed) so another account can publish it |
 | `siteGet` | `{ name }` \| `{ site_id }` \| `{ address }` | the site record (owner, manifest hash, entry, expiry, status, derived v3 address) |
 | `siteList` | `{ address?, offset?, limit? }` | sites owned by an address |
 | `siteDomainAdd` | `{ site_id \| name, domain, challenge?, periods?, address }` | attach a domain (returns the TXT challenge `fractal-verify=<hex>` under `_fractal.<domain>`) |
@@ -210,6 +211,14 @@ writes). `@sierpinskichain/sdk/site` (`SiteClient`) wraps all of these —
 Writes are signed by the owner wallet (caller-auth envelope, see
 [addresses.md](./addresses.md)); reads are public. The edge serves
 `GET`/`HEAD` only — other methods return `405`.
+
+A site's name is globally unique and an owner's `siteRetire` is permanent: it
+leaves a tombstone, so the name stays reserved forever. `siteAdminRetire` is
+the operator escape hatch for a site whose owner key is lost — the caller must
+be a signer of the baked `[site_treasury]` config (`F4Z7…` on testnet); the
+block apply re-checks the signer against that consensus state. It removes the
+site record and every custom domain bound to it, freeing the name so any
+account can `sitePublish` it again.
 
 ## 7. Endpoints and configuration
 
