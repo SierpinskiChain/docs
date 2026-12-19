@@ -122,6 +122,11 @@ of range`. A nonce not strictly greater than the last seen for the address →
 
 ## Getting a wallet
 
+New wallets use a **BIP39 recovery phrase of 24 words (256-bit)** — the
+Sierpinski standard. 12-word (128-bit) BIP39 phrases still work (e.g. guest
+wallets) and 16/17-word legacy phrases remain importable; the address of an
+existing wallet never changes.
+
 - **TriWallet** (browser): create an account at <https://triwallet.org>; the
   dApp talks to it through `@sierpinskichain/sdk/triwallet`
   ([triwallet.md](./triwallet.md)).
