@@ -59,7 +59,8 @@ the `spc-state-op-v1` preimage the **owner** signs.
 { "jsonrpc": "2.0", "id": 1, "method": "callerDelegatePrepare",
   "params": {
     "address": "<owner .sp>",
-    "delegate_pubkey": "<hex of the 32-byte delegate Ed25519 public key>",
+    "delegate_pubkey": "<hex of the delegate public key; hybrid ed25519‖ml_dsa65 on a min_sig_version 3 chain>",
+    "delegate_alg": 4,
     "contract_address": "<contract .sp>",
     "method": "sendOne",
     "expiry_ms": 1797649499000,
@@ -68,6 +69,13 @@ the `spc-state-op-v1` preimage the **owner** signs.
   }
 }
 ```
+
+> **Delegate key algorithm.** A chain with `--min-sig-version 3` (testnet,
+> mainnet) refuses an Ed25519-only delegate, so use a **hybrid** delegate key:
+> `delegate_alg: 4`, `delegate_pubkey` = `ed25519_pk(32) ‖ ml_dsa65_pk(1952)`,
+> and keep the 64-byte secret `ed25519_seed(32) ‖ ml_dsa65_seed(32)` for signing
+> (`delegate_sig_version: 3`). An Ed25519-only delegate (`alg 1`, version 2) is
+> accepted only where `min_sig_version` allows it.
 
 Response:
 
@@ -85,11 +93,11 @@ the same state-op proof used by `appPrepare`/`sitePrepare`.
 { "jsonrpc": "2.0", "id": 2, "method": "callerDelegateGrant",
   "params": {
     "address": "<owner .sp>",
-    "delegate_pubkey": "<hex>", "delegate_alg": 1,
+    "delegate_pubkey": "<hex>", "delegate_alg": 4,
     "contract_address": "<contract .sp>", "method": "sendOne",
     "expiry_ms": 1797649499000, "max_uses": 0, "nonce": 1797645899000,
     "proof": { "pubkey": "<owner pubkey hex>", "signature": "<owner sig hex>",
-               "nonce": 1797645899000, "alg": 1, "sig_version": 2 }
+               "nonce": 1797645899000, "alg": 4, "sig_version": 3 }
   }
 }
 ```
@@ -102,8 +110,10 @@ the same state-op proof used by `appPrepare`/`sitePrepare`.
 - `max_uses` is `0` for unbounded, or a cap on the number of delegated calls.
 - Response: `{ "status": "ok", "owner": "<owner .sp>", "height": <n> }`.
 
-The grant is an owner-signed state op, so the usual signed-caller rules apply
-(`caller_delegate_grant = 85`).
+The grant is an owner-signed state op (`caller_delegate_grant = 85`). The RPC
+verifies the owner's `spc-state-op-v1` `proof` inside the handler; it does not
+need the generic `caller_*` envelope (the two methods are exempt from the
+generic signed-caller gate, like `appPrepare`/`sitePrepare`).
 
 ## 3. Make a delegated call
 
@@ -124,7 +134,7 @@ are the delegate's:
     "args": "conv1|7|hello",
     "caller": "<owner .sp>",
     "delegate_pubkey": "<hex>", "delegate_signature": "<hex>",
-    "delegate_alg": 1, "delegate_sig_version": 2,
+    "delegate_alg": 4, "delegate_sig_version": 3,
     "caller_ts_ms": 1797645899123, "caller_nonce": 11
   }
 }
@@ -174,21 +184,24 @@ import {
 ```ts
 import { SierpinskiClient, toHex } from "@sierpinskichain/sdk";
 import { ed25519 } from "@noble/curves/ed25519";
+import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { contractDelegateCallMessage, delegatePubkeyHash } from "@sierpinskichain/sdk";
 
 const client = new SierpinskiClient({ nodeUrl: "https://fractal.sierpinskichain.com/api/rpc" });
 const chainId = (await client.getNodeInfo()).chain_id;   // 2 on testnet
 
-// App-side delegate key (browser storage for the session; Ed25519).
-const delegatePriv = ed25519.utils.randomPrivateKey();
-const delegatePub = ed25519.getPublicKey(delegatePriv);
+// App-side hybrid delegate key (testnet's min_sig_version 3 refuses an
+// Ed25519-only delegate). Secret = ed25519_seed(32) ‖ ml_dsa65_seed(32).
+const edSeed = ed25519.utils.randomSecretKey();
+const pqSeed = crypto.getRandomValues(new Uint8Array(32));
+const delegatePub = concat(ed25519.getPublicKey(edSeed), ml_dsa65.keygen(pqSeed).publicKey);
 const pkHash = delegatePubkeyHash(delegatePub);
 
 // Owner (wallet) signs the grant preimage from `callerDelegatePrepare`, then:
 await client.rpc("callerDelegateGrant", {
   address: owner,                       // owner .sp
   delegate_pubkey: toHex(delegatePub),
-  delegate_alg: 1,
+  delegate_alg: 4,
   contract_address: contract,
   method: "sendOne",
   expiry_ms: Date.now() + 60 * 60 * 1000,
@@ -201,7 +214,7 @@ await client.rpc("callerDelegateGrant", {
 const ts = Date.now();
 const nonce = nextDelegateNonce();      // strictly increasing per delegate
 const msg = contractDelegateCallMessage(chainId, owner, contract, "sendOne", args, ts, nonce);
-const sig = ed25519.sign(msg, delegatePriv);
+const sig = concat(ed25519.sign(msg, edSeed), ml_dsa65.sign(msg, ml_dsa65.keygen(pqSeed).secretKey));
 await client.rpc("callContract", {
   contract_address: contract,
   method: "sendOne",
@@ -209,8 +222,8 @@ await client.rpc("callContract", {
   caller: owner,
   delegate_pubkey: toHex(delegatePub),
   delegate_signature: toHex(sig),
-  delegate_alg: 1,
-  delegate_sig_version: 2,
+  delegate_alg: 4,
+  delegate_sig_version: 3,
   caller_ts_ms: ts,
   caller_nonce: nonce,
 });
@@ -225,7 +238,7 @@ await client.rpc("callContract", {
     "grant_id": "1234567890",
     "nonce": 1797645899001,
     "proof": { "pubkey": "<owner pubkey hex>", "signature": "<owner sig hex>",
-               "nonce": 1797645899001, "alg": 1, "sig_version": 2 }
+               "nonce": 1797645899001, "alg": 4, "sig_version": 3 }
   }
 }
 ```
