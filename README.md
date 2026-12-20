@@ -53,8 +53,42 @@ const info = await client.getNodeInfo();          // { chain_id: 2, chain_time_m
 Chain id on testnet is **2**. The public RPC proxy above adds the node bearer
 server-side and allow-lists the methods a site/app needs (`getNodeInfo`,
 `getBalance`, `getContract`, `queryContract`, `callContract`, `deployContract`,
-`sendTransaction`, the `site*`/`domain*` methods, …). Writes are still signed
-by the caller — the proxy never holds a key.
+`sendTransaction`, `rpcBatch`, the `site*`/`domain*` methods, …). Writes are
+still signed by the caller — the proxy never holds a key.
+
+### Batch queries
+
+To do many reads in one round-trip, use a JSON-RPC 2.0 **batch**: POST an array
+of request objects and get an array of responses back, in order. A failing item
+is an error object in its slot; the rest still run. Nested batches are rejected.
+
+```json
+[
+  { "jsonrpc": "2.0", "id": 1, "method": "getNodeInfo", "params": {} },
+  { "jsonrpc": "2.0", "id": 2, "method": "getBalance", "params": { "address": "…" } }
+]
+```
+
+Through the Fractal `/api/rpc` proxy (which allow-lists by `method`, so a bare
+array is not passable there), use the named method instead — same engine, same
+gates:
+
+```json
+{ "jsonrpc": "2.0", "id": 1, "method": "rpcBatch", "params": {
+  "requests": [
+    { "method": "getNodeInfo", "params": {} },
+    { "method": "getBalance", "params": { "address": "…" } }
+  ]
+} }
+```
+
+The SDK wraps it: `await client.rpcBatch([{ method: "getNodeInfo" },
+{ method: "getBalance", params: { address } }])` → one `{ result }` / `{ error }`
+per request (TS `@sierpinskichain/sdk` 1.15.0+, Dart `sierpinskichain_sdk`
+1.16.0+). Every inner request goes through the normal dispatch path (permission,
+signed-caller, actor binding), so a batch can never call a method you could not
+call directly. Cap: 1000 items, bounded by the 512 KiB request and 128 KiB
+response buffers.
 
 ## Sample app
 
