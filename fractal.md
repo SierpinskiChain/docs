@@ -156,17 +156,21 @@ Resolution order for a request path:
 
 The edge renders branded HTML status pages itself when it, not your site,
 answers: `notFound` (404 when nothing is deployed at the host), `parked` (402),
-`retired` (451), and `unavailable` (502 when the manifest/blob can't be fetched).
-Each is self-contained HTML (`services/edge/src/pages.ts`), light/dark via
-`prefers-color-scheme`, `cache-control: no-store`, and an `x-fractal-page`
-header naming the kind.
+`retired` (451), `unavailable` (502 when the manifest/blob can't be fetched),
+`forbidden` (403/451 blocks), `rateLimited` (429), and `error` (other failures).
+Each is self-contained HTML (`services/edge/src/pages.ts`), mobile-first
+(viewport-fit + safe-area insets, wrapping code, 44px+ tap targets, fluid
+heading), light/dark via `prefers-color-scheme`, `cache-control: no-store`, and
+an `x-fractal-page` header naming the kind.
 
-During an **origin outage** (the node isn't answering) the edge returns `503`
-with `retry-after`. API / fetch callers get the machine-readable body
-(`{"error":"origin unavailable","retry_after":1}`), while a browser navigation
-(`Accept: text/html`) gets the human `unavailable` page — so an outage shows a
-friendly card in the tab, not raw JSON. Clients that branch on the JSON error
-must not send `Accept: text/html`.
+**Browsers never see JSON errors.** When the request is a browser page load
+(`Accept: text/html`, or `Sec-Fetch-Dest: document` / `Sec-Fetch-Mode: navigate`)
+every error the edge produces is an HTML page: WAF/guard blocks (403, 429, 451,
+400…), a non-GET request (405), a missing manifest/blob (404/502), and an
+origin outage (503 with `retry-after`). API / fetch / asset callers (no HTML
+signal in the request) keep the machine-readable JSON they branch on, e.g.
+`{"error":"origin unavailable","retry_after":1}`. Clients that branch on the JSON
+error must not send `Accept: text/html`.
 
 Ship your own error documents by putting files in your build output and pointing
 `fractal.json` at them, e.g.:
