@@ -152,6 +152,38 @@ Resolution order for a request path:
 7. a path with an extension → **404** (`notFound` file if declared)
 8. otherwise → SPA fallback (`index.html`)
 
+### Status pages and the edge's own errors
+
+The edge renders branded HTML status pages itself when it, not your site,
+answers: `notFound` (404 when nothing is deployed at the host), `parked` (402),
+`retired` (451), and `unavailable` (502 when the manifest/blob can't be fetched).
+Each is self-contained HTML (`services/edge/src/pages.ts`), light/dark via
+`prefers-color-scheme`, `cache-control: no-store`, and an `x-fractal-page`
+header naming the kind.
+
+During an **origin outage** (the node isn't answering) the edge returns `503`
+with `retry-after`. API / fetch callers get the machine-readable body
+(`{"error":"origin unavailable","retry_after":1}`), while a browser navigation
+(`Accept: text/html`) gets the human `unavailable` page — so an outage shows a
+friendly card in the tab, not raw JSON. Clients that branch on the JSON error
+must not send `Accept: text/html`.
+
+Ship your own error documents by putting files in your build output and pointing
+`fractal.json` at them, e.g.:
+
+```json
+{
+  "notFound": "/error-404.html",
+  "rewrites": { "/503": "/503.html" },
+  "headers": { "/503.html": { "cache-control": "no-store" } }
+}
+```
+
+A site's own `404.html` / `503.html` is served only when the edge routes to it
+(`notFound` for an unmatched path, a rewrite for a named URL); during an
+**origin outage** the edge cannot reach your files at all, so that page must be
+served by the edge itself (see above).
+
 ## 4. Manage sites
 
 ```sh
