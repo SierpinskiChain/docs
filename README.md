@@ -85,7 +85,10 @@ gates:
 The SDK wraps it: `await client.rpcBatch([{ method: "getNodeInfo" },
 { method: "getBalance", params: { address } }])` → one `{ result }` / `{ error }`
 per request (TS `@sierpinskichain/sdk` 1.15.0+, Dart `sierpinskichain_sdk`
-1.16.0+). Every inner request goes through the normal dispatch path (permission,
+1.17.0+). Requests longer than 100 items are split across several `rpcBatch`
+POSTs and results still line up 1:1 with the input; results are aligned by
+`id`, so a dropped slot yields a per-item error rather than shifting later
+items. Every inner request goes through the normal dispatch path (permission,
 signed-caller, actor binding), so a batch can never call a method you could not
 call directly. Cap: 1000 items, bounded by the 512 KiB request and 128 KiB
 response buffers.
